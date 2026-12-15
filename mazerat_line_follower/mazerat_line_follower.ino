@@ -497,15 +497,15 @@ bool searchLine(int dir, uint16_t blindMs) {
 // 12. RUN CONTROL
 // ============================================================
 
-void startRun(RobotState s) {
+void startRun(bool fromBox) {   // bool, not RobotState: avoids the Arduino prototype error
   runStartMs  = millis();
   baseNow     = START_SPEED;
   linePos     = 0;
   boxExitHits = 0;
   lostSince   = 0;
   resetPD();
-  state = s;
-  Serial.println(s == ST_START_BOX ? "GO (leaving start box)" : "GO (following)");
+  state = fromBox ? ST_START_BOX : ST_FOLLOW;
+  Serial.println(fromBox ? "GO (leaving start box)" : "GO (following)");
 }
 
 void finishRun() {
@@ -721,8 +721,8 @@ void handleSerial() {
     case 'p': printCalibration(); break;
     case 'e': eraseCalibration(); break;
     case 'm': stopMotors(); state = ST_IDLE; motorTest(); break;
-    case 'r': startRun(ST_FOLLOW); break;
-    case 'b': startRun(ST_START_BOX); break;
+    case 'r': startRun(false); break;
+    case 'b': startRun(true); break;
     case 'x': brakeMotors(); delay(100); stopMotors(); state = ST_IDLE; Serial.println("Stopped."); break;
     default: break;
   }
@@ -764,7 +764,7 @@ void setup() {
   if (boxVotes >= 15) {
     Serial.println("Start box detected.");
     delay(START_DELAY_MS);
-    startRun(ST_START_BOX);
+    startRun(true);
   }
   else if (CALIBRATE_IF_NOT_IN_BOX) {
     Serial.println("Not in start box -> auto calibration.");
@@ -781,11 +781,11 @@ void setup() {
     }
     stopMotors();
     delay(1000);
-    startRun(ST_FOLLOW);
+    startRun(false);
   }
   else {
     delay(START_DELAY_MS);
-    startRun(ST_FOLLOW);
+    startRun(false);
   }
 
   lastLoopUs = micros();
