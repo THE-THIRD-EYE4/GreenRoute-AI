@@ -31,9 +31,9 @@
    * Power on with the robot INSIDE the start box (all sensors black)
        -> waits START_DELAY_MS, then runs, using the saved calibration.
    * Power on with the robot ON A LINE (not in the box)
-       -> auto-calibrates (wiggles left/right over the line), saves the
-          calibration to flash, centres on the line and starts following.
-     So: calibrate once on the real track, then start races from the box.
+       -> waits START_DELAY_MS, then follows the line (no wiggle).
+   * Uses a fixed threshold (~3000, like your old code) unless you set
+     USE_SAVED_CALIBRATION = true after a good 'c' calibration.
 
   SERIAL COMMANDS (115200 baud, USB connected)
   ------------------------------------------------------------
@@ -69,6 +69,10 @@ const uint8_t SENSOR_PIN[NUM_SENSORS] = {39, 36, 34, 35, 32, 4, 33, 15};
 // true  = sensor reading goes UP on black (your old code: black > 3000)
 // false = sensor reading goes DOWN on black
 const bool LINE_READS_HIGH = true;
+
+// Robot steers AWAY from the line (line on the left, robot turns right)?
+// Then your S1 is physically on the RIGHT side: set this to true.
+const bool SENSORS_REVERSED = false;
 
 // ============================================================
 // 2. MOTOR / PWM SETTINGS
@@ -119,15 +123,16 @@ const bool RIGHT_MOTOR_REVERSED = true;
 // 3. SPEED SETTINGS  (PWM 0..255)
 // ============================================================
 
-int   STRAIGHT_SPEED  = 170;  // base speed when the line is centred
-int   CURVE_SPEED     = 110;  // base speed when the line is at the edge
+// Your motors barely move below ~120 PWM, so nothing here goes lower.
+int   STRAIGHT_SPEED  = 180;  // base speed when the line is centred
+int   CURVE_SPEED     = 140;  // base speed when the line is at the edge
 int   MAX_PWM         = 230;  // max forward PWM on any wheel
-int   MAX_REVERSE     = 110;  // inner wheel may go backwards this much in sharp curves
-int   JUNCTION_SPEED  = 110;  // speed while crossing corners/crossings
-int   TURN_SPEED      = 140;  // pivot speed for 90 deg / acute turns
-int   TURN_SLOW_SPEED = 90;   // pivot speed once the line is close to centre
-int   START_SPEED     = 130;  // speed leaving the start box
-int   CAL_SPEED       = 100;  // pivot speed during calibration
+int   MAX_REVERSE     = 80;   // inner wheel may go backwards this much in sharp curves
+int   JUNCTION_SPEED  = 150;  // speed while crossing corners/crossings
+int   TURN_SPEED      = 160;  // pivot speed for 90 deg / acute turns
+int   TURN_SLOW_SPEED = 130;  // pivot speed once the line is close to centre
+int   START_SPEED     = 170;  // speed leaving the start box
+int   CAL_SPEED       = 150;  // pivot speed during calibration ('c' command)
 float ACCEL_PER_MS    = 0.5;  // how fast base speed may rise (PWM per ms)
 
 // ============================================================
@@ -136,7 +141,8 @@ float ACCEL_PER_MS    = 0.5;  // how fast base speed may rise (PWM per ms)
 // error = line position, -1.0 (under S1, left) .. +1.0 (under S8, right)
 
 float Kp       = 80.0;  // PWM per unit error
-float Kd       = 4.0;   // PWM per (unit error / second)
+float Kd       = 0.05;  // PWM per (unit error / second). 0.05 = same as your old
+                        // Kd 20 at the old ~2.5 ms loop. Robot wobbles? raise it a bit.
 float D_FILTER = 0.35;  // 0..1, low-pass on derivative (lower = smoother)
 
 // ============================================================
@@ -159,7 +165,9 @@ uint16_t FINISH_EXTRA_MS      = 150;  // roll into finish box before stopping
 uint16_t START_DELAY_MS       = 1500; // wait after power-on before starting
 uint16_t CAL_SWEEP_MS         = 350;  // one calibration swing (increase if outer
                                       // sensors don't reach the line)
-bool     CALIBRATE_IF_NOT_IN_BOX = true;
+bool     AUTO_CALIBRATE_ON_BOOT = false; // true = wiggle-calibrate at power-on
+bool     USE_SAVED_CALIBRATION  = false; // false = fixed threshold ~3000 like your old code
+                                         // true  = use the values saved by 'c'
 bool     DEBUG_RUN            = false; // print state while running (slows a bit)
 
 const uint32_t LOOP_US = 1000;        // control loop period (1 kHz)
@@ -171,10 +179,10 @@ const uint32_t LOOP_US = 1000;        // control loop period (1 kHz)
 // Defaults if no calibration is saved: midpoint 3000 = your old threshold
 const uint16_t DEFAULT_WHITE = 2000;
 const uint16_t DEFAULT_BLACK = 4000;
-const uint16_t MIN_CAL_RANGE = 300;   // a sensor must change at least this much
+const uint16_t MIN_CAL_RANGE = 800;   // a sensor must change at least this much
 
-const int BLACK_ON  = 600;            // 0..1000 scale, hysteresis
-const int BLACK_OFF = 400;
+const int BLACK_ON  = 530;            // 0..1000 scale, hysteresis
+const int BLACK_OFF = 470;            // (with defaults: black > ~3060, white < ~2940)
 
 uint16_t calMin[NUM_SENSORS];
 uint16_t calMax[NUM_SENSORS];
@@ -263,6 +271,10 @@ void stopMotors() {
 // 9. SENSORS
 // ============================================================
 
+inline uint8_t sensorPin(uint8_t i) {   // logical sensor i (0 = left) -> GPIO
+  return SENSOR_PIN[SENSORS_REVERSED ? (NUM_SENSORS - 1 - i) : i];
+}
+
 inline float sensorX(uint8_t i) {          // S1 = -1.0 ... S8 = +1.0
   return (i - 3.5f) / 3.5f;
 }
@@ -270,7 +282,7 @@ inline float sensorX(uint8_t i) {          // S1 = -1.0 ... S8 = +1.0
 void readSensors() {
   blackCount = 0;
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
-    raw[i] = analogRead(SENSOR_PIN[i]);
+    raw[i] = analogRead(sensorPin(i));
 
     int32_t range = (int32_t)calMax[i] - (int32_t)calMin[i];
     if (range < 1) range = 1;
@@ -413,7 +425,7 @@ void calibrateSensors() {
     uint32_t t0 = millis();
     while (millis() - t0 < (uint32_t)CAL_SWEEP_MS * mult[s]) {
       for (uint8_t i = 0; i < NUM_SENSORS; i++) {
-        uint16_t r = analogRead(SENSOR_PIN[i]);
+        uint16_t r = analogRead(sensorPin(i));
         if (r < newMin[i]) newMin[i] = r;
         if (r > newMax[i]) newMax[i] = r;
       }
@@ -746,10 +758,14 @@ void setup() {
   analogReadResolution(12);              // 0..4095
   analogSetAttenuation(ADC_11db);        // full 0..3.3 V range
 
-  bool haveCal = loadCalibration();
   Serial.println();
   Serial.println("MAZERAT line follower v2");
-  Serial.println(haveCal ? "Loaded saved calibration." : "No calibration saved, using defaults.");
+  if (USE_SAVED_CALIBRATION && loadCalibration()) {
+    Serial.println("Using saved calibration.");
+  } else {
+    setDefaultCalibration();
+    Serial.println("Using fixed threshold (~3000).");
+  }
 
   delay(500);
 
@@ -766,7 +782,7 @@ void setup() {
     delay(START_DELAY_MS);
     startRun(true);
   }
-  else if (CALIBRATE_IF_NOT_IN_BOX) {
+  else if (AUTO_CALIBRATE_ON_BOOT) {
     Serial.println("Not in start box -> auto calibration.");
     delay(1000);
     calibrateSensors();
