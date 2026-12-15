@@ -2,6 +2,7 @@
 
 Sketch: `mz1.ino` (same code as `mazerat_line_follower.ino` in the original repo).
 Read this whole file before editing the sketch.
+Track geometry, per-section handling and design notes: `TRACK_NOTES.md` and `track_map.png`.
 
 ## Hardware
 

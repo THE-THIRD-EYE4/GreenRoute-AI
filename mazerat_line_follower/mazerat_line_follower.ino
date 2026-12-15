@@ -8,6 +8,20 @@
   Sensors      : 8 analog IR sensors (S1 = far LEFT ... S8 = far RIGHT)
   Track        : 4 cm BLACK line on WHITE, start/finish boxes
 
+  TRACK GEOMETRY (measured from Videosubmissionround.dxf, 2 m x 2 m)
+  ------------------------------------------------------------
+   - Line width ~37 mm. Total path ~15 m.
+   - Start box / finish box: solid black ~200 x 200 mm.
+   - Tightest curves (squiggles, hairpin waves): radius ~20-30 mm,
+     i.e. almost sharp kinks -> robot slows down in curves.
+   - Zig-zag spikes: turns up to ~150 deg (inside angle ~30-45 deg).
+   - Lightning spike: two 135 deg turns. Trapezoid: 120 deg turn.
+   - S-hairpins at the top: 225-270 deg arcs, radius ~120 mm.
+   - Figure-8 loop: 270 deg arc, radius ~200 mm, X crossing at 90 deg
+     (both lines 37 mm) -> drive STRAIGHT through.
+   - Diamond: branches split at +-27 deg, 220 mm sides, 200 mm apart,
+     both branches rejoin -> either branch is fine (FORK_BIAS).
+
   WHAT THIS VERSION HANDLES (all of it is on the video-round map)
   ------------------------------------------------------------
    - Start box (all black)       -> drives straight out of it
@@ -125,7 +139,7 @@ const bool RIGHT_MOTOR_REVERSED = true;
 
 // Your motors barely move below ~120 PWM, so nothing here goes lower.
 int   STRAIGHT_SPEED  = 180;  // base speed when the line is centred
-int   CURVE_SPEED     = 140;  // base speed when the line is at the edge
+int   CURVE_SPEED     = 135;  // base speed when the line is at the edge
 int   MAX_PWM         = 230;  // max forward PWM on any wheel
 int   MAX_REVERSE     = 80;   // inner wheel may go backwards this much in sharp curves
 int   JUNCTION_SPEED  = 150;  // speed while crossing corners/crossings
@@ -140,7 +154,7 @@ float ACCEL_PER_MS    = 0.5;  // how fast base speed may rise (PWM per ms)
 // ============================================================
 // error = line position, -1.0 (under S1, left) .. +1.0 (under S8, right)
 
-float Kp       = 80.0;  // PWM per unit error
+float Kp       = 90.0;  // PWM per unit error (track has ~20 mm radius kinks)
 float Kd       = 0.05;  // PWM per (unit error / second). 0.05 = same as your old
                         // Kd 20 at the old ~2.5 ms loop. Robot wobbles? raise it a bit.
 float D_FILTER = 0.35;  // 0..1, low-pass on derivative (lower = smoother)
@@ -151,16 +165,19 @@ float D_FILTER = 0.35;  // 0..1, low-pass on derivative (lower = smoother)
 
 int      FORK_BIAS            = -1;   // -1 = take LEFT branch at diamond/T, +1 = RIGHT
 float    FORK_TIE             = 0.30; // two runs this close in distance count as a "tie"
-uint8_t  SIDE_JUNCTION_COUNT  = 6;    // black run touching an edge this long = corner
+uint8_t  SIDE_JUNCTION_COUNT  = 5;    // black run touching an edge this long = corner
+                                      // (37 mm line + 90 deg branch to one side)
 uint8_t  JUNCTION_CONFIRM     = 2;    // readings in a row before treating as junction
 uint16_t JUNCTION_MAX_MS      = 400;  // max time driving straight over a junction
 uint16_t TURN_ADVANCE_MS      = 30;   // extra forward drive before a pivot
 uint16_t TURN_BLIND_MS        = 40;   // ignore centre sensors at start of a pivot
-uint16_t TURN_TIMEOUT_MS      = 1200; // give up pivoting one way after this
+uint16_t TURN_TIMEOUT_MS      = 1500; // give up pivoting one way after this
+                                      // (zig-zag spikes need up to ~150 deg)
 uint16_t BRAKE_MS             = 15;   // reverse pulse to stop a pivot
 uint16_t LOST_STRAIGHT_MS     = 60;   // centred line vanished: go straight this long first
-uint16_t FINISH_MS            = 250;  // all black this long = finish box
-uint32_t MIN_RUN_MS           = 5000; // never finish before this (start box!)
+uint16_t FINISH_MS            = 300;  // all black this long = finish box (box ~200 mm,
+                                      // X crossing only ~40 mm, so no false finish)
+uint32_t MIN_RUN_MS           = 8000; // never finish before this (track is ~15 m)
 uint16_t FINISH_EXTRA_MS      = 150;  // roll into finish box before stopping
 uint16_t START_DELAY_MS       = 1500; // wait after power-on before starting
 uint16_t CAL_SWEEP_MS         = 350;  // one calibration swing (increase if outer
