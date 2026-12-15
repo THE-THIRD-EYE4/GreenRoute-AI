@@ -3,7 +3,7 @@
         MAZERAT  -  ESP32 LINE FOLLOWER  (v2, PCB version)
   ============================================================
 
-  Board        : ESP32 Dev Module   (Arduino-ESP32 core 3.x)
+  Board        : ESP32 Dev Module   (Arduino-ESP32 core 2.x or 3.x)
   Motor driver : TB6612FNG
   Sensors      : 8 analog IR sensors (S1 = far LEFT ... S8 = far RIGHT)
   Track        : 4 cm BLACK line on WHITE, start/finish boxes
@@ -76,6 +76,37 @@ const bool LINE_READS_HIGH = true;
 
 #define PWM_FREQ 1000   // you can try 20000 for quieter motors (retune speeds)
 #define PWM_RES  8      // 0..255
+
+// Works on BOTH Arduino-ESP32 core 2.x (ledcSetup/ledcAttachPin, channels)
+// and core 3.x (ledcAttach/ledcWrite on the pin).
+#define PWMA_CH 0
+#define PWMB_CH 1
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  #define LEDC_CORE3 1
+#else
+  #define LEDC_CORE3 0
+#endif
+
+void pwmInit() {
+#if LEDC_CORE3
+  ledcAttach(PWMA, PWM_FREQ, PWM_RES);
+  ledcAttach(PWMB, PWM_FREQ, PWM_RES);
+#else
+  ledcSetup(PWMA_CH, PWM_FREQ, PWM_RES);
+  ledcSetup(PWMB_CH, PWM_FREQ, PWM_RES);
+  ledcAttachPin(PWMA, PWMA_CH);
+  ledcAttachPin(PWMB, PWMB_CH);
+#endif
+}
+
+void pwmWrite(uint8_t pin, uint32_t duty) {
+#if LEDC_CORE3
+  ledcWrite(pin, duty);
+#else
+  ledcWrite(pin == PWMA ? PWMA_CH : PWMB_CH, duty);
+#endif
+}
 
 // Matches your old forwardMotor():
 //   left  forward = AIN1 HIGH, AIN2 LOW
@@ -207,7 +238,7 @@ void driveOne(uint8_t in1, uint8_t in2, uint8_t pwmPin, int speed, bool reversed
     digitalWrite(in1, LOW);   // coast
     digitalWrite(in2, LOW);
   }
-  ledcWrite(pwmPin, speed);
+  pwmWrite(pwmPin, speed);
 }
 
 // Signed speeds: + forward, - backward
@@ -220,8 +251,8 @@ void setMotors(int left, int right) {
 void brakeMotors() {
   digitalWrite(AIN1, HIGH); digitalWrite(AIN2, HIGH);
   digitalWrite(BIN1, HIGH); digitalWrite(BIN2, HIGH);
-  ledcWrite(PWMA, 255);
-  ledcWrite(PWMB, 255);
+  pwmWrite(PWMA, 255);
+  pwmWrite(PWMB, 255);
 }
 
 void stopMotors() {
@@ -709,8 +740,7 @@ void setup() {
   pinMode(STBY, OUTPUT);
   digitalWrite(STBY, HIGH);
 
-  ledcAttach(PWMA, PWM_FREQ, PWM_RES);   // Arduino-ESP32 core 3.x API
-  ledcAttach(PWMB, PWM_FREQ, PWM_RES);
+  pwmInit();                             // works on core 2.x and 3.x
   stopMotors();
 
   analogReadResolution(12);              // 0..4095
