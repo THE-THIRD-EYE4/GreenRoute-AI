@@ -43,7 +43,7 @@
   HOW TO START
   ------------------------------------------------------------
    * Power on with the robot INSIDE the start box (all sensors black)
-       -> waits START_DELAY_MS, then runs, using the saved calibration.
+       -> waits START_DELAY_MS, then drives out of the box and runs.
    * Power on with the robot ON A LINE (not in the box)
        -> waits START_DELAY_MS, then follows the line (no wiggle).
    * Uses a fixed threshold (~3000, like your old code) unless you set
